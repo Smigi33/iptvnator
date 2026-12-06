@@ -209,6 +209,7 @@ struct Session {
     pid_t mpvProcessId = -1;
     std::string mpvIpcSocketPath;
     int64_t mpvTrackListCount = -1;
+    std::optional<double> subtitleDelaySeconds;
 #endif
 };
 
@@ -693,6 +694,15 @@ std::vector<std::string> buildLinuxMpvArguments(
             joinHeaderFields(playback.Get("headers").As<Napi::Object>())
         );
     }
+    // Linux replaces the process on reload; preserve the user's mpv-global
+    // delay just as the in-process engines do across loadfile.
+    {
+        std::lock_guard<std::mutex> lock(session->mutex);
+        if (session->subtitleDelaySeconds) {
+            appendLinuxMpvOption(arguments, "sub-delay",
+                formatInvariantDouble(*session->subtitleDelaySeconds));
+        }
+    }
     arguments.push_back(streamUrl);
     return arguments;
 }
@@ -965,6 +975,40 @@ bool sendLinuxMpvCommand(
     return transactLinuxMpvIpc(socketPath, command, response);
 }
 
+std::string quoteLinuxMpvJsonString(const std::string& value)
+{
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result = "\"";
+    for (unsigned char character : value) {
+        if (character == '"' || character == '\\') {
+            result += '\\';
+            result += static_cast<char>(character);
+        } else if (character < 0x20) {
+            result += "\\u00";
+            result += hex[character >> 4];
+            result += hex[character & 0x0f];
+        } else {
+            result += static_cast<char>(character);
+        }
+    }
+    return result + "\"";
+}
+
+void sendLinuxSubtitleCommand(
+    Napi::Env env,
+    const std::shared_ptr<Session>& session,
+    const std::string& command)
+{
+    std::string socketPath;
+    {
+        std::lock_guard<std::mutex> lock(session->mutex);
+        socketPath = session->mpvIpcSocketPath;
+    }
+    if (socketPath.empty() || !sendLinuxMpvCommand(socketPath, command)) {
+        throw Napi::Error::New(env, "Failed to send subtitle command to the mpv IPC socket.");
+    }
+}
+
 std::optional<int64_t> queryLinuxMpvInteger(
     const std::string& socketPath,
     const std::string& propertyName)
@@ -984,20 +1028,21 @@ std::optional<int64_t> queryLinuxMpvInteger(
 }
 
 // The hand-rolled IPC reply parser only understands scalar `data` values, so
-// the audio menu is built from `track-list/N/*` sub-properties instead of the
-// nested `track-list` node. Callers gate this behind a `track-list/count`
+// the audio and subtitle menus use `track-list/N/*` sub-properties rather
+// than the nested `track-list` node. Callers gate this behind a `track-list/count`
 // change: one scalar query per poll tick, a full walk only when tracks
 // appear or disappear.
-std::vector<AudioTrack> queryLinuxMpvAudioTracks(
+void queryLinuxMpvTracks(
     const std::string& socketPath,
-    int64_t trackCount)
+    int64_t trackCount,
+    std::vector<AudioTrack>& audioTracks,
+    std::vector<AudioTrack>& subtitleTracks)
 {
-    std::vector<AudioTrack> tracks;
     for (int64_t index = 0; index < trackCount; index += 1) {
         const std::string prefix =
             "track-list/" + std::to_string(index) + "/";
         const auto type = queryLinuxMpvString(socketPath, prefix + "type");
-        if (!type || *type != "audio") {
+        if (!type || (*type != "audio" && *type != "sub")) {
             continue;
         }
 
@@ -1024,10 +1069,8 @@ std::vector<AudioTrack> queryLinuxMpvAudioTracks(
                 queryLinuxMpvBoolean(socketPath, prefix + "forced")) {
             track.forced = *forcedFlag;
         }
-        tracks.push_back(track);
+        (*type == "audio" ? audioTracks : subtitleTracks).push_back(track);
     }
-
-    return tracks;
 }
 
 void refreshLinuxMpvSnapshot(const std::shared_ptr<Session>& session)
@@ -1057,6 +1100,7 @@ void refreshLinuxMpvSnapshot(const std::shared_ptr<Session>& session)
     const auto trackCount =
         queryLinuxMpvInteger(socketPath, "track-list/count");
     const auto selectedAudioTrackId = queryLinuxMpvInteger(socketPath, "aid");
+    const auto selectedSubtitleTrackId = queryLinuxMpvInteger(socketPath, "sid");
 
     // No stream-stats polling here: this backend drives the out-of-process
     // native-view engine, whose legacy dock does not mount the shared
@@ -1070,10 +1114,12 @@ void refreshLinuxMpvSnapshot(const std::shared_ptr<Session>& session)
         std::lock_guard<std::mutex> lock(session->mutex);
         cachedTrackCount = session->mpvTrackListCount;
     }
-    std::optional<std::vector<AudioTrack>> refreshedAudioTracks;
-    if (trackCount && *trackCount != cachedTrackCount) {
-        refreshedAudioTracks =
-            queryLinuxMpvAudioTracks(socketPath, *trackCount);
+    std::vector<AudioTrack> refreshedAudioTracks;
+    std::vector<AudioTrack> refreshedSubtitleTracks;
+    const bool tracksChanged = trackCount && *trackCount != cachedTrackCount;
+    if (tracksChanged) {
+        queryLinuxMpvTracks(socketPath, *trackCount,
+            refreshedAudioTracks, refreshedSubtitleTracks);
     }
 
     std::lock_guard<std::mutex> lock(session->mutex);
@@ -1116,9 +1162,15 @@ void refreshLinuxMpvSnapshot(const std::shared_ptr<Session>& session)
     if (path && !path->empty()) {
         session->snapshot.streamUrl = *path;
     }
-    if (trackCount && refreshedAudioTracks) {
+    if (tracksChanged) {
         session->mpvTrackListCount = *trackCount;
-        session->snapshot.audioTracks = std::move(*refreshedAudioTracks);
+        session->snapshot.audioTracks = std::move(refreshedAudioTracks);
+        session->snapshot.subtitleTracks = std::move(refreshedSubtitleTracks);
+    }
+    session->snapshot.selectedSubtitleTrackId =
+        selectedSubtitleTrackId ? *selectedSubtitleTrackId : -1;
+    for (auto& track : session->snapshot.subtitleTracks) {
+        track.selected = track.id == session->snapshot.selectedSubtitleTrackId;
     }
     // `aid` reads back as a number when a track is selected and as a
     // non-numeric value ("no"/false) when audio is disabled.
@@ -2407,7 +2459,68 @@ Napi::Value SetAudioTrack(const Napi::CallbackInfo& info)
     return env.Undefined();
 }
 
-[[maybe_unused]] Napi::Value SetSubtitleTrack(const Napi::CallbackInfo& info)
+Napi::Value AddSubtitle(const Napi::CallbackInfo& info)
+{
+    Napi::Env env = info.Env();
+    if (info.Length() < 2 || !info[0].IsString() || !info[1].IsString()) {
+        throw Napi::TypeError::New(env, "Expected session id and subtitle file path.");
+    }
+    const auto session =
+        getSessionOrThrow(env, info[0].As<Napi::String>().Utf8Value());
+    const std::string filePath = info[1].As<Napi::String>().Utf8Value();
+    if (filePath.empty() || filePath.find('\0') != std::string::npos) {
+        throw Napi::TypeError::New(env, "Expected a non-empty subtitle file path without NUL bytes.");
+    }
+#ifdef __linux__
+    sendLinuxSubtitleCommand(
+        env, session,
+        "{\"command\":[\"sub-add\"," + quoteLinuxMpvJsonString(filePath) +
+            ",\"select\"]}\n"
+    );
+    return env.Undefined();
+#endif
+    const char* command[] = { "sub-add", filePath.c_str(), "select", nullptr };
+    const int result = mpv_command_async(
+        session->handle, nextAsyncRequestId(), command
+    );
+    if (result < 0) {
+        throw Napi::Error::New(env, mpv_error_string(result));
+    }
+    return env.Undefined();
+}
+
+Napi::Value SetSubtitleDelay(const Napi::CallbackInfo& info)
+{
+    Napi::Env env = info.Env();
+    if (info.Length() < 2 || !info[0].IsString() || !info[1].IsNumber() ||
+        !std::isfinite(info[1].As<Napi::Number>().DoubleValue())) {
+        throw Napi::TypeError::New(env, "Expected session id and finite subtitle delay.");
+    }
+    const auto session =
+        getSessionOrThrow(env, info[0].As<Napi::String>().Utf8Value());
+    double seconds = info[1].As<Napi::Number>().DoubleValue();
+#ifdef __linux__
+    sendLinuxSubtitleCommand(
+        env, session,
+        "{\"command\":[\"set_property\",\"sub-delay\"," +
+            formatInvariantDouble(seconds) + "]}\n"
+    );
+    {
+        std::lock_guard<std::mutex> lock(session->mutex);
+        session->subtitleDelaySeconds = seconds;
+    }
+    return env.Undefined();
+#endif
+    const int result = mpv_set_property_async(
+        session->handle, nextAsyncRequestId(), "sub-delay", MPV_FORMAT_DOUBLE, &seconds
+    );
+    if (result < 0) {
+        throw Napi::Error::New(env, mpv_error_string(result));
+    }
+    return env.Undefined();
+}
+
+Napi::Value SetSubtitleTrack(const Napi::CallbackInfo& info)
 {
     Napi::Env env = info.Env();
     if (info.Length() < 2 || !info[0].IsString() || !info[1].IsNumber()) {
@@ -2417,6 +2530,12 @@ Napi::Value SetAudioTrack(const Napi::CallbackInfo& info)
         getSessionOrThrow(env, info[0].As<Napi::String>().Utf8Value());
     int64_t trackId =
         static_cast<int64_t>(info[1].As<Napi::Number>().Int64Value());
+#ifdef __linux__
+    const std::string value = trackId < 0 ? "\"no\"" : std::to_string(trackId);
+    sendLinuxSubtitleCommand(env, session,
+        "{\"command\":[\"set_property\",\"sid\"," + value + "]}\n");
+    return env.Undefined();
+#endif
     int result = 0;
     if (trackId < 0) {
         const char* disabledValue = "no";
@@ -2787,8 +2906,10 @@ Napi::Object Init(Napi::Env env, Napi::Object exports)
     exports.Set("seekBy", Napi::Function::New(env, SeekBy));
     exports.Set("setVolume", Napi::Function::New(env, SetVolume));
     exports.Set("setAudioTrack", Napi::Function::New(env, SetAudioTrack));
-#ifndef __linux__
+    exports.Set("addSubtitle", Napi::Function::New(env, AddSubtitle));
+    exports.Set("setSubtitleDelay", Napi::Function::New(env, SetSubtitleDelay));
     exports.Set("setSubtitleTrack", Napi::Function::New(env, SetSubtitleTrack));
+#ifndef __linux__
     exports.Set("setSpeed", Napi::Function::New(env, SetSpeed));
     exports.Set("setAspect", Napi::Function::New(env, SetAspect));
     exports.Set("startRecording", Napi::Function::New(env, StartRecording));

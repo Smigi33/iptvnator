@@ -1402,7 +1402,7 @@ void runEventLoop(const std::shared_ptr<Session>& session)
                     property->format == MPV_FORMAT_STRING &&
                     property->data) {
                     const auto* pathValue =
-                        static_cast<char*>(property->data);
+                        *static_cast<char**>(property->data);
                     session->snapshot.streamUrl = pathValue ? pathValue : "";
                     break;
                 }
@@ -1436,7 +1436,7 @@ void runEventLoop(const std::shared_ptr<Session>& session)
                 if (propertyName == "aid" &&
                     property->format == MPV_FORMAT_STRING &&
                     property->data) {
-                    const auto* aidValue = static_cast<char*>(property->data);
+                    const auto* aidValue = *static_cast<char**>(property->data);
                     int64_t selectedTrackId = -1;
                     if (aidValue && parseIntegerString(aidValue, selectedTrackId)) {
                         updateSelectedAudioTrack(
@@ -1450,7 +1450,7 @@ void runEventLoop(const std::shared_ptr<Session>& session)
                 if (propertyName == "sid" &&
                     property->format == MPV_FORMAT_STRING &&
                     property->data) {
-                    const auto* sidValue = static_cast<char*>(property->data);
+                    const auto* sidValue = *static_cast<char**>(property->data);
                     int64_t selectedTrackId = -1;
                     if (sidValue && parseIntegerString(sidValue, selectedTrackId)) {
                         updateSelectedSubtitleTrack(
@@ -1475,7 +1475,7 @@ void runEventLoop(const std::shared_ptr<Session>& session)
                     property->format == MPV_FORMAT_STRING &&
                     property->data) {
                     const auto* aspectValue =
-                        static_cast<char*>(property->data);
+                        *static_cast<char**>(property->data);
                     session->snapshot.aspectOverride =
                         aspectValue ? aspectValue : "no";
                     break;
@@ -2476,6 +2476,47 @@ Napi::Value SetAudioTrack(const Napi::CallbackInfo& info)
     return env.Undefined();
 }
 
+Napi::Value AddSubtitle(const Napi::CallbackInfo& info)
+{
+    Napi::Env env = info.Env();
+    if (info.Length() < 2 || !info[0].IsString() || !info[1].IsString()) {
+        throw Napi::TypeError::New(env, "Expected session id and subtitle file path.");
+    }
+    const auto session =
+        getSessionOrThrow(env, info[0].As<Napi::String>().Utf8Value());
+    const std::string filePath = info[1].As<Napi::String>().Utf8Value();
+    if (filePath.empty() || filePath.find('\0') != std::string::npos) {
+        throw Napi::TypeError::New(env, "Expected a non-empty subtitle file path without NUL bytes.");
+    }
+    const char* command[] = { "sub-add", filePath.c_str(), "select", nullptr };
+    const int result = mpv_command_async(
+        session->handle, nextAsyncRequestId(), command
+    );
+    if (result < 0) {
+        throw Napi::Error::New(env, mpv_error_string(result));
+    }
+    return env.Undefined();
+}
+
+Napi::Value SetSubtitleDelay(const Napi::CallbackInfo& info)
+{
+    Napi::Env env = info.Env();
+    if (info.Length() < 2 || !info[0].IsString() || !info[1].IsNumber() ||
+        !std::isfinite(info[1].As<Napi::Number>().DoubleValue())) {
+        throw Napi::TypeError::New(env, "Expected session id and finite subtitle delay.");
+    }
+    const auto session =
+        getSessionOrThrow(env, info[0].As<Napi::String>().Utf8Value());
+    double seconds = info[1].As<Napi::Number>().DoubleValue();
+    const int result = mpv_set_property_async(
+        session->handle, nextAsyncRequestId(), "sub-delay", MPV_FORMAT_DOUBLE, &seconds
+    );
+    if (result < 0) {
+        throw Napi::Error::New(env, mpv_error_string(result));
+    }
+    return env.Undefined();
+}
+
 Napi::Value SetSubtitleTrack(const Napi::CallbackInfo& info)
 {
     Napi::Env env = info.Env();
@@ -3013,6 +3054,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports)
         "setSubtitleTrack",
         Napi::Function::New(env, SetSubtitleTrack)
     );
+    exports.Set("addSubtitle", Napi::Function::New(env, AddSubtitle));
+    exports.Set("setSubtitleDelay", Napi::Function::New(env, SetSubtitleDelay));
     exports.Set("setSpeed", Napi::Function::New(env, SetSpeed));
     exports.Set("setAspect", Napi::Function::New(env, SetAspect));
     exports.Set("startRecording", Napi::Function::New(env, StartRecording));

@@ -396,23 +396,52 @@ describe('Embedded MPV native source recording invariants', () => {
         expect(commandReplyCase).not.toContain('SessionStatus::Error');
     });
 
-    it('populates the Linux audio track menu from scalar track-list sub-properties', () => {
+    it('populates the Linux audio and subtitle track menus from scalar track-list sub-properties', () => {
         expect(widCommonSource).toContain(
             'queryLinuxMpvInteger(socketPath, "track-list/count")'
         );
         expect(widCommonSource).toContain(
             '"track-list/" + std::to_string(index) + "/"'
         );
-        expect(widCommonSource).toContain('queryLinuxMpvAudioTracks');
+        expect(widCommonSource).toContain('queryLinuxMpvTracks');
         expect(widCommonSource).toContain(
             'queryLinuxMpvInteger(socketPath, "aid")'
         );
         // Full track walks only happen when the track count changes; the
-        // per-tick cost stays at two extra scalar queries.
+        // per-tick cost stays at three extra scalar queries (count, aid, sid).
         expect(widCommonSource).toContain(
-            'if (trackCount && *trackCount != cachedTrackCount) {'
+            'const bool tracksChanged = trackCount && *trackCount != cachedTrackCount;'
         );
         expect(widCommonSource).toContain('session->mpvTrackListCount = -1;');
+        expect(widCommonSource).toContain(
+            'queryLinuxMpvInteger(socketPath, "sid")'
+        );
+        expect(widCommonSource).toContain(
+            'session->snapshot.subtitleTracks = std::move(refreshedSubtitleTracks)'
+        );
+    });
+
+    it('preserves subtitle delay when Linux replaces its mpv process', () => {
+        const argumentsBody = sourceFunctionBody(
+            widCommonSource,
+            'std::vector<std::string> buildLinuxMpvArguments(',
+            'buildLinuxMpvArguments'
+        );
+        expect(argumentsBody).toContain('session->subtitleDelaySeconds');
+        expect(argumentsBody).toContain('"sub-delay"');
+        expect(argumentsBody.indexOf('"sub-delay"')).toBeGreaterThan(
+            argumentsBody.indexOf('session->extraOptions')
+        );
+        const delayBody = sourceFunctionBody(
+            widCommonSource,
+            'Napi::Value SetSubtitleDelay(',
+            'SetSubtitleDelay'
+        );
+        expect(delayBody).toContain('session->subtitleDelaySeconds = seconds;');
+        for (const source of [nativeSource, widCommonSource]) {
+            expect(source).toContain('exports.Set("addSubtitle",');
+            expect(source).toContain('exports.Set("setSubtitleDelay",');
+        }
     });
 
     it('clears transient Windows/Linux MPV operation errors after healthy playback states', () => {

@@ -139,6 +139,7 @@ describe('EmbeddedMpvNativeService reconnect', () => {
         stopRecording: jest.Mock;
         setSubtitleTrack: jest.Mock;
         addSubtitle: jest.Mock;
+        setSubtitleDelay: jest.Mock;
     };
     let status: EmbeddedMpvSessionStatus;
     let positionSeconds: number;
@@ -212,6 +213,7 @@ describe('EmbeddedMpvNativeService reconnect', () => {
             stopRecording: jest.fn(),
             setSubtitleTrack: jest.fn(),
             addSubtitle: jest.fn(),
+            setSubtitleDelay: jest.fn(),
         };
         (service as unknown as { addon: typeof addon }).addon = addon;
     });
@@ -430,12 +432,68 @@ describe('EmbeddedMpvNativeService reconnect', () => {
         let subtitleFile: string;
 
         beforeEach(() => {
-            subtitleFile = path.join(userDataDir, 'movie.srt');
+            subtitleFile = path.join(
+                userDataDir,
+                'synthetic napisy 日本語.srt'
+            );
             writeFileSync(
                 subtitleFile,
                 '1\n00:00:01,000 --> 00:00:02,000\nHi\n'
             );
         });
+
+        it('detects native-view subtitle capabilities from the loaded addon', () => {
+            expect(service.getSupport()).toMatchObject({
+                engine: 'native',
+                capabilities: {
+                    subtitles: true,
+                    externalSubtitles: true,
+                    subtitleDelay: true,
+                    subtitleStyle: false,
+                },
+            });
+        });
+
+        it('forwards a UTF-8 subtitle path to the native-view addon', () => {
+            startPlayingLive();
+            expect(service.addSubtitle('session-1', subtitleFile)?.id).toBe(
+                'session-1'
+            );
+            expect(addon.addSubtitle).toHaveBeenCalledWith(
+                'session-1',
+                subtitleFile
+            );
+        });
+
+        it('rejects a missing subtitle file without invoking the addon', () => {
+            startPlayingLive();
+            rmSync(subtitleFile);
+            expect(() =>
+                service.addSubtitle('session-1', subtitleFile)
+            ).toThrow('not found');
+            expect(addon.addSubtitle).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            [1.5, 1.5],
+            [-2.5, -2.5],
+            [100, 60],
+            [-100, -60],
+            [Number.NaN, 0],
+            [Number.POSITIVE_INFINITY, 0],
+        ])(
+            'normalizes subtitle delay %s to %s before invoking the addon',
+            (input, expected) => {
+                startPlayingLive();
+                expect(service.setSubtitleDelay('session-1', input)?.id).toBe(
+                    'session-1'
+                );
+                expect(addon.setSubtitleDelay).toHaveBeenCalledWith(
+                    'session-1',
+                    expected
+                );
+            }
+        );
 
         function dropAndReload(): void {
             poll('error');
@@ -449,15 +507,27 @@ describe('EmbeddedMpvNativeService reconnect', () => {
         it('re-adds the external subtitle file once the automatic reload plays', () => {
             startPlayingLive();
             service.addSubtitle('session-1', subtitleFile);
+            service.setSubtitleDelay('session-1', 1.5);
             poll('playing');
 
             dropAndReload();
 
+            // The same native session persists on reload; delay is global to mpv.
+            expect(addon.createSession).toHaveBeenCalledTimes(1);
+            expect(addon.setSubtitleDelay).toHaveBeenCalledTimes(1);
             expect(addon.addSubtitle).toHaveBeenCalledTimes(2);
             expect(addon.addSubtitle).toHaveBeenLastCalledWith(
                 'session-1',
                 subtitleFile
             );
+        });
+
+        it('does not restore a subtitle file removed before reconnect', () => {
+            startPlayingLive();
+            service.addSubtitle('session-1', subtitleFile);
+            rmSync(subtitleFile);
+            dropAndReload();
+            expect(addon.addSubtitle).toHaveBeenCalledTimes(1);
         });
 
         it('does not re-select a file the user had switched away from', () => {

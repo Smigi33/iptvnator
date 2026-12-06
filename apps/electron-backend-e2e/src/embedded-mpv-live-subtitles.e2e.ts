@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import {
@@ -16,7 +16,10 @@ import {
     test,
     workspaceRoot,
 } from './electron-test-fixtures';
-import { installEmbeddedMpvSessionCapture } from './embedded-mpv-frame-copy-packaged-fixtures';
+import {
+    getLatestSession,
+    installEmbeddedMpvSessionCapture,
+} from './embedded-mpv-frame-copy-packaged-fixtures';
 
 for (const engine of ['native', 'frame-copy'] as const) {
     test(`@playback @electron @embedded-mpv ${engine} keeps subtitles off while switching live channels`, async ({
@@ -233,3 +236,105 @@ for (const engine of ['native', 'frame-copy'] as const) {
         }
     });
 }
+
+test('@playback @electron @embedded-mpv native-view loads an external UTF-8 subtitle file', async ({
+    dataDir,
+}) => {
+    const app = await launchElectronApp(dataDir, {
+        env: {
+            IPTVNATOR_ENABLE_EMBEDDED_MPV_EXPERIMENT: '1',
+            IPTVNATOR_ENABLE_EMBEDDED_MPV_FRAME_COPY: '0',
+            IPTVNATOR_EMBEDDED_MPV_ALLOW_HOMEBREW: '1',
+        },
+    });
+    try {
+        const page = app.mainWindow;
+        const support = await page.evaluate(() =>
+            window.electron.getEmbeddedMpvSupport()
+        );
+        test.skip(
+            !support.supported,
+            'Embedded MPV native-view is unavailable'
+        );
+        expect(support.engine).toBe('native');
+        expect(support.capabilities).toMatchObject({
+            subtitles: true,
+            externalSubtitles: true,
+            subtitleDelay: true,
+        });
+        await installEmbeddedMpvSessionCapture(app);
+        const created = await page.evaluate(async () => {
+            await window.electron.updateSettings({
+                embeddedMpvExtraOptions: 'ao=null',
+            });
+            return window.electron.createEmbeddedMpvSession(
+                { x: 0, y: 0, width: 320, height: 180 },
+                'Synthetic native subtitles',
+                0
+            );
+        });
+        await page.evaluate(
+            ({ sessionId, streamUrl }) =>
+                window.electron.loadEmbeddedMpvPlayback(sessionId, {
+                    streamUrl,
+                    title: 'Synthetic subtitle fixture',
+                    isLive: false,
+                }),
+            {
+                sessionId: created.id,
+                streamUrl: join(
+                    workspaceRoot,
+                    'apps/electron-backend-e2e/src/fixtures/live-subtitles.mkv'
+                ),
+            }
+        );
+        await expect
+            .poll(() => getLatestSession(app, created.id))
+            .toMatchObject({ status: 'playing', subtitleTracks: [{}, {}] });
+        await page.evaluate(
+            (id) => window.electron.setEmbeddedMpvPaused(id, true),
+            created.id
+        );
+        // Unix also exercises JSON-reserved path bytes; Windows filenames
+        // cannot contain quotes or backslashes.
+        const subtitlePath = join(
+            dataDir,
+            process.platform === 'win32'
+                ? 'synthetic napisy 日本語.srt'
+                : 'synthetic "napisy" 日本語 \\ cue.srt'
+        );
+        writeFileSync(
+            subtitlePath,
+            '1\n00:00:00,000 --> 00:01:00,000\nSynthetic external cue\n'
+        );
+        const reply = await page.evaluate(
+            ({ id, path }) =>
+                window.electron.addEmbeddedMpvSubtitle?.(id, path),
+            { id: created.id, path: subtitlePath }
+        );
+        expect(reply?.id).toBe(created.id);
+        await expect
+            .poll(async () => {
+                const session = await getLatestSession(app, created.id);
+                return {
+                    count: session?.subtitleTracks.length,
+                    selected: session?.subtitleTracks.some(
+                        (track) =>
+                            track.id === session.selectedSubtitleTrackId &&
+                            track.id !== 1 &&
+                            track.id !== 2 &&
+                            track.selected
+                    ),
+                };
+            })
+            .toMatchObject({ count: 3, selected: true });
+        const delayed = await page.evaluate(
+            (id) => window.electron.setEmbeddedMpvSubtitleDelay?.(id, 1.5),
+            created.id
+        );
+        expect(delayed?.id).toBe(created.id);
+        expect(delayed?.error).toBeUndefined();
+    } finally {
+        await closeElectronApp(app);
+    }
+});
