@@ -224,6 +224,48 @@ for (const engine of ['native', 'frame-copy'] as const) {
                         (await snapshot(channelNames[0], first?.id))?.selected
                 )
                 .toBe(1);
+
+            if (!frameCopy) {
+                // The native-view dock loads a picked file through the
+                // subtitle panel and shifts its timing without closing it.
+                const subtitlePath = join(dataDir, 'synthetic dock cue.srt');
+                writeFileSync(
+                    subtitlePath,
+                    '1\n00:00:00,000 --> 00:10:00,000\nSynthetic dock cue\n'
+                );
+                await app.electronApp.evaluate(({ dialog }, filePath) => {
+                    dialog.showOpenDialog = async () =>
+                        ({
+                            canceled: false,
+                            filePaths: [filePath],
+                        }) as Awaited<ReturnType<typeof dialog.showOpenDialog>>;
+                }, subtitlePath);
+                await page.locator('app-embedded-mpv-player').hover();
+                await page
+                    .locator('[data-embedded-mpv-menu-button="subtitle"]')
+                    .click();
+                await page
+                    .getByTestId('embedded-mpv-dock-load-subtitle')
+                    .click();
+                await expect
+                    .poll(async () => {
+                        const latest = await snapshot(channelNames[0]);
+                        return {
+                            count: latest?.trackCount,
+                            external: (latest?.selected ?? 0) > 2,
+                        };
+                    })
+                    .toEqual({ count: 3, external: true });
+                const increase = page.getByTestId(
+                    'embedded-mpv-dock-subtitle-delay-increase'
+                );
+                await increase.click();
+                await increase.click();
+                await increase.click();
+                await expect(
+                    page.getByTestId('embedded-mpv-dock-subtitle-delay-reset')
+                ).toHaveText('+1.5 s');
+            }
         } finally {
             try {
                 if (app) await closeElectronApp(app);
