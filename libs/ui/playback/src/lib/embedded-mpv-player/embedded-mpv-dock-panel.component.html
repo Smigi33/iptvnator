@@ -50,6 +50,96 @@
                     }}</span>
                 </button>
             }
+            @if (panel().subtitleTools; as tools) {
+                <span
+                    class="embedded-mpv-dock-panel__divider"
+                    role="separator"
+                    aria-orientation="vertical"
+                ></span>
+                @if (tools.loadFileLabel; as loadFileLabel) {
+                    <!-- An action, not a choice: kept out of the radio set. -->
+                    <button
+                        #chip
+                        type="button"
+                        role="menuitem"
+                        tabindex="-1"
+                        class="embedded-mpv-dock-panel__chip embedded-mpv-dock-panel__chip--action"
+                        data-test-id="embedded-mpv-dock-load-subtitle"
+                        [title]="loadFileLabel"
+                        (click)="subtitleFileRequested.emit()"
+                    >
+                        <mat-icon aria-hidden="true">upload_file</mat-icon>
+                        <span class="embedded-mpv-dock-panel__chip-label">{{
+                            loadFileLabel
+                        }}</span>
+                    </button>
+                }
+                @if (tools.delay; as delay) {
+                    <div
+                        class="embedded-mpv-dock-panel__stepper"
+                        role="group"
+                        data-test-id="embedded-mpv-dock-subtitle-delay"
+                        [attr.aria-label]="delay.title"
+                    >
+                        <span
+                            class="embedded-mpv-dock-panel__stepper-title"
+                            aria-hidden="true"
+                            >{{ delay.title }}</span
+                        >
+                        <button
+                            #chip
+                            type="button"
+                            role="menuitem"
+                            tabindex="-1"
+                            class="embedded-mpv-dock-panel__step"
+                            data-test-id="embedded-mpv-dock-subtitle-delay-decrease"
+                            [attr.aria-label]="delay.decreaseLabel"
+                            [matTooltip]="delay.decreaseLabel"
+                            matTooltipPosition="above"
+                            (click)="subtitleDelayStepped.emit(-1)"
+                        >
+                            <mat-icon aria-hidden="true">remove</mat-icon>
+                        </button>
+                        <!-- The value doubles as the reset action, so the
+                             stepper never changes width or drops focus. -->
+                        <button
+                            #chip
+                            type="button"
+                            role="menuitem"
+                            tabindex="-1"
+                            class="embedded-mpv-dock-panel__step embedded-mpv-dock-panel__step--value"
+                            data-test-id="embedded-mpv-dock-subtitle-delay-reset"
+                            [class.embedded-mpv-dock-panel__step--active]="
+                                delay.seconds !== 0
+                            "
+                            [attr.aria-label]="
+                                delay.resetLabel + ' (' + delay.valueLabel + ')'
+                            "
+                            [matTooltip]="delay.resetLabel"
+                            matTooltipPosition="above"
+                            (click)="subtitleDelayReset.emit()"
+                        >
+                            <span aria-live="polite">{{
+                                delay.valueLabel
+                            }}</span>
+                        </button>
+                        <button
+                            #chip
+                            type="button"
+                            role="menuitem"
+                            tabindex="-1"
+                            class="embedded-mpv-dock-panel__step"
+                            data-test-id="embedded-mpv-dock-subtitle-delay-increase"
+                            [attr.aria-label]="delay.increaseLabel"
+                            [matTooltip]="delay.increaseLabel"
+                            matTooltipPosition="above"
+                            (click)="subtitleDelayStepped.emit(1)"
+                        >
+                            <mat-icon aria-hidden="true">add</mat-icon>
+                        </button>
+                    </div>
+                }
+            }
         </div>
         <div
             class="embedded-mpv-dock-panel__fade embedded-mpv-dock-panel__fade--start"

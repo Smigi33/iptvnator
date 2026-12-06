@@ -93,6 +93,9 @@ export class EmbeddedMpvControlsAdapter implements PlayerController {
     private readonly subtitleSettings = new EmbeddedMpvSubtitleSettings(
         this.controller
     );
+    /** Per-session subtitle delay, also read by the native-view dock. */
+    readonly subtitleDelaySeconds =
+        this.subtitleSettings.delaySeconds.asReadonly();
     private readonly recordingTransitionKey = computed(() => {
         const playbackIdentity = this.recordingPlaybackIdentity();
         const sessionId = this.activeSessionId();

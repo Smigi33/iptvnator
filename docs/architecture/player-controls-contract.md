@@ -1752,6 +1752,18 @@ Per-engine implementations:
   renderer-side values: the delay resets per session, and a non-default
   persisted style is re-applied to each new session. `sub-color` affects
   mpv's text-subtitle rendering; ASS files keep their embedded styling.
+- **Embedded MPV native-view.** The native addons export `addSubtitle` and
+  `setSubtitleDelay` (mpv `sub-add <path> select` and `sub-delay`), so
+  `detectCapabilities` reports `externalSubtitles` and `subtitleDelay`; they
+  share the frame-copy picker, IPC, and main-process validation. Subtitle
+  styling is not exported, so `subtitleStyle` stays false. The legacy dock
+  keeps its subtitle button whenever `externalSubtitles` is set, even with
+  no embedded track. Its subtitle chip panel (`EmbeddedMpvDockPanelState`)
+  follows the track chips with a "Load subtitle file…" action and a delay
+  stepper (−, value, +; the value resets to 0). Both keep the panel open and
+  join the panel's arrow-key navigation. The delay value comes from the same
+  `EmbeddedMpvSubtitleSettings` owner as the shared controls, so it also
+  resets per session.
   Runtime coverage: the packaged Linux frame-copy smoke
   (`apps/electron-backend-e2e/src/embedded-mpv-frame-copy-packaged.e2e.ts`)
   drives `addEmbeddedMpvSubtitle` with a fixture file against the real
@@ -1761,10 +1773,9 @@ Per-engine implementations:
   manually.
 - **Not wired (capabilities stay false):** Video.js shared mode (its emulated
   text-track display needs a separate remote-track + CSS integration — a
-  follow-up), the vendor-chrome (preference-off) web players by design, the
-  Embedded MPV native-view legacy dock, the Linux out-of-process native path
-  (which exports no subtitle commands), and external MPV/VLC, which own their
-  own UI.
+  follow-up), the vendor-chrome (preference-off) web players by design, and
+  external MPV/VLC, which own their own UI. Subtitle styling is also not
+  wired for Embedded MPV native-view.
 
 ## Embedded MPV rendering constraints
 

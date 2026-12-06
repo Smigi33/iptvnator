@@ -314,4 +314,104 @@ describe('EmbeddedMpvPlayerComponent dock panels', () => {
         );
         expect(seekBy).toHaveBeenCalledWith(5);
     });
+
+    describe('subtitle tools (native-view addon with sub-add and sub-delay)', () => {
+        const enableSubtitleTools = (
+            subtitleTracks: EmbeddedMpvSession['subtitleTracks']
+        ) => {
+            controller.support.update((support) =>
+                support
+                    ? {
+                          ...support,
+                          capabilities: {
+                              ...support.capabilities,
+                              externalSubtitles: true,
+                              subtitleDelay: true,
+                          },
+                      }
+                    : support
+            );
+            controller.session.update((session) =>
+                session ? { ...session, subtitleTracks } : session
+            );
+            fixture.detectChanges();
+        };
+
+        const openSubtitlePanel = () => {
+            query(
+                '[data-embedded-mpv-menu-button="subtitle"]'
+            ).nativeElement.click();
+            fixture.detectChanges();
+        };
+
+        const clickTool = (testId: string) => {
+            query(`[data-test-id="${testId}"]`).nativeElement.click();
+            fixture.detectChanges();
+        };
+
+        it('offers the subtitle menu without embedded tracks so a file can be loaded', () => {
+            enableSubtitleTools([]);
+
+            openSubtitlePanel();
+
+            expect(queryAll('.embedded-mpv-dock-panel__chip')).toHaveLength(2);
+            expect(
+                query('[data-test-id="embedded-mpv-dock-load-subtitle"]')
+            ).not.toBeNull();
+            expect(
+                query('[data-test-id="embedded-mpv-dock-subtitle-delay"]')
+            ).not.toBeNull();
+        });
+
+        it('hides the subtitle menu without tracks when files cannot be loaded', () => {
+            controller.session.update((session) =>
+                session ? { ...session, subtitleTracks: [] } : session
+            );
+            fixture.detectChanges();
+
+            expect(
+                query('[data-embedded-mpv-menu-button="subtitle"]')
+            ).toBeNull();
+        });
+
+        it('opens the file picker and keeps the panel open', () => {
+            const addExternalSubtitle = jest
+                .spyOn(controller, 'addExternalSubtitle')
+                .mockResolvedValue(true);
+            enableSubtitleTools([]);
+            openSubtitlePanel();
+
+            clickTool('embedded-mpv-dock-load-subtitle');
+
+            expect(addExternalSubtitle).toHaveBeenCalledTimes(1);
+            expect(player.dockPanels.active()?.kind).toBe('subtitle');
+        });
+
+        it('steps, shows and resets the subtitle delay for the session', () => {
+            const setSubtitleDelay = jest
+                .spyOn(controller, 'setSubtitleDelay')
+                .mockResolvedValue(undefined);
+            enableSubtitleTools([{ id: 21, language: 'eng', selected: true }]);
+            openSubtitlePanel();
+
+            clickTool('embedded-mpv-dock-subtitle-delay-increase');
+            clickTool('embedded-mpv-dock-subtitle-delay-increase');
+            clickTool('embedded-mpv-dock-subtitle-delay-increase');
+            clickTool('embedded-mpv-dock-subtitle-delay-decrease');
+
+            expect(
+                setSubtitleDelay.mock.calls.map(([seconds]) => seconds)
+            ).toEqual([0.5, 1, 1.5, 1]);
+            const value = query(
+                '[data-test-id="embedded-mpv-dock-subtitle-delay-reset"]'
+            ).nativeElement as HTMLElement;
+            expect(value.textContent?.trim()).toBe('+1.0 s');
+
+            clickTool('embedded-mpv-dock-subtitle-delay-reset');
+
+            expect(setSubtitleDelay).toHaveBeenLastCalledWith(0);
+            expect(value.textContent?.trim()).toBe('0 s');
+            expect(player.dockPanels.active()?.kind).toBe('subtitle');
+        });
+    });
 });

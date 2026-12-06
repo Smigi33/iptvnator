@@ -187,3 +187,142 @@ describe('EmbeddedMpvDockPanelComponent', () => {
         expect(chips[1].tabIndex).toBe(-1);
     });
 });
+
+describe('EmbeddedMpvDockPanelComponent subtitle tools', () => {
+    const SUBTITLE_PANEL: EmbeddedMpvDockPanelView = {
+        kind: 'subtitle',
+        title: 'Subtitles',
+        chips: [
+            { id: 'off', label: 'Off', selected: false },
+            { id: '21', label: 'English', selected: true },
+        ],
+        subtitleTools: {
+            loadFileLabel: 'Load subtitle file…',
+            delay: {
+                seconds: 1.5,
+                valueLabel: '+1.5 s',
+                title: 'Subtitle delay',
+                decreaseLabel: 'Show subtitles earlier',
+                increaseLabel: 'Show subtitles later',
+                resetLabel: 'Reset subtitle delay',
+            },
+        },
+    };
+
+    let fixture: ComponentFixture<EmbeddedMpvDockPanelComponent>;
+
+    const byTestId = (testId: string): HTMLElement | null =>
+        fixture.debugElement.query(By.css(`[data-test-id="${testId}"]`))
+            ?.nativeElement ?? null;
+
+    const pressKey = (key: string) =>
+        (document.activeElement as HTMLElement).dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key,
+                bubbles: true,
+                cancelable: true,
+            })
+        );
+
+    beforeEach(async () => {
+        await TestBed.configureTestingModule({
+            imports: [EmbeddedMpvDockPanelComponent],
+        }).compileComponents();
+
+        fixture = TestBed.createComponent(EmbeddedMpvDockPanelComponent);
+        fixture.componentRef.setInput('panel', SUBTITLE_PANEL);
+        fixture.componentRef.setInput('backLabel', 'Back');
+        fixture.detectChanges();
+        await new Promise<void>(queueMicrotask);
+    });
+
+    afterEach(() => {
+        fixture.destroy();
+    });
+
+    it('renders the load action and the delay stepper after the track chips', () => {
+        const load = byTestId('embedded-mpv-dock-load-subtitle');
+        expect(load?.getAttribute('role')).toBe('menuitem');
+        expect(load?.hasAttribute('aria-checked')).toBe(false);
+        expect(load?.textContent).toContain('Load subtitle file…');
+
+        expect(
+            byTestId('embedded-mpv-dock-subtitle-delay')?.getAttribute(
+                'aria-label'
+            )
+        ).toBe('Subtitle delay');
+        const value = byTestId('embedded-mpv-dock-subtitle-delay-reset');
+        expect(value?.textContent?.trim()).toBe('+1.5 s');
+        expect(value?.getAttribute('aria-label')).toBe(
+            'Reset subtitle delay (+1.5 s)'
+        );
+        expect(value?.classList).toContain(
+            'embedded-mpv-dock-panel__step--active'
+        );
+        expect(
+            byTestId('embedded-mpv-dock-subtitle-delay-decrease')?.getAttribute(
+                'aria-label'
+            )
+        ).toBe('Show subtitles earlier');
+    });
+
+    it('emits load, step, and reset requests', () => {
+        const requested = jest.fn();
+        const stepped = jest.fn();
+        const reset = jest.fn();
+        fixture.componentInstance.subtitleFileRequested.subscribe(requested);
+        fixture.componentInstance.subtitleDelayStepped.subscribe(stepped);
+        fixture.componentInstance.subtitleDelayReset.subscribe(reset);
+
+        byTestId('embedded-mpv-dock-load-subtitle')?.click();
+        byTestId('embedded-mpv-dock-subtitle-delay-decrease')?.click();
+        byTestId('embedded-mpv-dock-subtitle-delay-increase')?.click();
+        byTestId('embedded-mpv-dock-subtitle-delay-reset')?.click();
+
+        expect(requested).toHaveBeenCalledTimes(1);
+        expect(stepped.mock.calls).toEqual([[-1], [1]]);
+        expect(reset).toHaveBeenCalledTimes(1);
+    });
+
+    it('reaches the tools with arrow keys after the last track chip', () => {
+        expect(document.activeElement?.textContent).toContain('English');
+
+        pressKey('ArrowRight');
+        expect(document.activeElement).toBe(
+            byTestId('embedded-mpv-dock-load-subtitle')
+        );
+        pressKey('ArrowRight');
+        expect(document.activeElement).toBe(
+            byTestId('embedded-mpv-dock-subtitle-delay-decrease')
+        );
+        pressKey('End');
+        expect(document.activeElement).toBe(
+            byTestId('embedded-mpv-dock-subtitle-delay-increase')
+        );
+    });
+
+    it('renders only the tools the engine supports', () => {
+        fixture.componentRef.setInput('panel', {
+            ...SUBTITLE_PANEL,
+            subtitleTools: {
+                loadFileLabel: null,
+                delay: SUBTITLE_PANEL.subtitleTools?.delay ?? null,
+            },
+        });
+        fixture.detectChanges();
+        expect(byTestId('embedded-mpv-dock-load-subtitle')).toBeNull();
+        expect(byTestId('embedded-mpv-dock-subtitle-delay')).not.toBeNull();
+
+        fixture.componentRef.setInput('panel', {
+            ...SUBTITLE_PANEL,
+            subtitleTools: null,
+        });
+        fixture.detectChanges();
+        expect(byTestId('embedded-mpv-dock-subtitle-delay')).toBeNull();
+        expect(
+            fixture.debugElement.query(
+                By.css('.embedded-mpv-dock-panel__divider')
+            )
+        ).toBeNull();
+    });
+});

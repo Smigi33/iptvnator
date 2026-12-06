@@ -1,5 +1,9 @@
 import { Signal, computed } from '@angular/core';
 import { EmbeddedMpvAudioTrack } from '@iptvnator/shared/interfaces';
+import {
+    SUBTITLE_DELAY_STEP_SECONDS,
+    subtitleDelayLabel,
+} from '../player-controls/subtitle-style';
 import { ASPECT_PRESETS, SPEED_PRESETS } from './embedded-mpv-format.utils';
 import type { EmbeddedMpvMenuState } from './embedded-mpv-ui-state';
 
@@ -15,10 +19,31 @@ export interface EmbeddedMpvDockChip {
     readonly selected: boolean;
 }
 
+export interface EmbeddedMpvDockSubtitleDelay {
+    /** Positive values show subtitles later. */
+    readonly seconds: number;
+    readonly valueLabel: string;
+    readonly title: string;
+    readonly decreaseLabel: string;
+    readonly increaseLabel: string;
+    readonly resetLabel: string;
+}
+
+/**
+ * Actions that follow the subtitle track chips: loading an external file and
+ * the timing offset stepper. Each part is present only when the engine
+ * advertises the matching capability.
+ */
+export interface EmbeddedMpvDockSubtitleTools {
+    readonly loadFileLabel: string | null;
+    readonly delay: EmbeddedMpvDockSubtitleDelay | null;
+}
+
 export interface EmbeddedMpvDockPanelView {
     readonly kind: EmbeddedMpvDockPanelKind;
     readonly title: string;
     readonly chips: readonly EmbeddedMpvDockChip[];
+    readonly subtitleTools?: EmbeddedMpvDockSubtitleTools | null;
 }
 
 /** Chip id representing the "subtitles off" (-1) selection. */
@@ -45,6 +70,11 @@ export interface EmbeddedMpvDockPanelDeps {
     readonly selectSubtitleTrack: (trackId: number) => void;
     readonly selectSpeed: (speed: number) => void;
     readonly selectAspect: (aspect: string) => void;
+    readonly canLoadSubtitleFile: Signal<boolean>;
+    readonly canAdjustSubtitleDelay: Signal<boolean>;
+    readonly subtitleDelaySeconds: Signal<number>;
+    readonly loadSubtitleFile: () => void;
+    readonly setSubtitleDelay: (seconds: number) => void;
     readonly closePanels: () => void;
     readonly playerRoot: () => HTMLElement | null;
     readonly revealControls: () => void;
@@ -120,6 +150,23 @@ export class EmbeddedMpvDockPanelState {
         this.deps.closePanels();
     }
 
+    /** Opens the file picker; the panel stays open behind the dialog. */
+    loadSubtitleFile(): void {
+        this.deps.loadSubtitleFile();
+    }
+
+    /** Moves the subtitle timing one step; the settings owner clamps it. */
+    stepSubtitleDelay(direction: 1 | -1): void {
+        this.deps.setSubtitleDelay(
+            this.deps.subtitleDelaySeconds() +
+                direction * SUBTITLE_DELAY_STEP_SECONDS
+        );
+    }
+
+    resetSubtitleDelay(): void {
+        this.deps.setSubtitleDelay(0);
+    }
+
     private restoreOpenerFocus(kind: EmbeddedMpvDockPanelKind): void {
         if (
             document.activeElement !== document.body &&
@@ -170,6 +217,7 @@ export class EmbeddedMpvDockPanelState {
                         selected: track.selected === true,
                     })),
                 ],
+                subtitleTools: this.buildSubtitleTools(),
             };
         }
         if (menus.speedOpen()) {
@@ -201,5 +249,36 @@ export class EmbeddedMpvDockPanelState {
             };
         }
         return null;
+    }
+
+    private buildSubtitleTools(): EmbeddedMpvDockSubtitleTools | null {
+        const canLoad = this.deps.canLoadSubtitleFile();
+        const canDelay = this.deps.canAdjustSubtitleDelay();
+        if (!canLoad && !canDelay) {
+            return null;
+        }
+        const label = (key: string) => this.deps.translateLabel(key);
+        const seconds = this.deps.subtitleDelaySeconds();
+        return {
+            loadFileLabel: canLoad
+                ? label('EMBEDDED_MPV.PLAYER.LOAD_SUBTITLE_FILE')
+                : null,
+            delay: canDelay
+                ? {
+                      seconds,
+                      valueLabel: subtitleDelayLabel(seconds),
+                      title: label('EMBEDDED_MPV.PLAYER.SUBTITLE_DELAY'),
+                      decreaseLabel: label(
+                          'EMBEDDED_MPV.PLAYER.SUBTITLE_DELAY_DECREASE'
+                      ),
+                      increaseLabel: label(
+                          'EMBEDDED_MPV.PLAYER.SUBTITLE_DELAY_INCREASE'
+                      ),
+                      resetLabel: label(
+                          'EMBEDDED_MPV.PLAYER.SUBTITLE_DELAY_RESET'
+                      ),
+                  }
+                : null,
+        };
     }
 }

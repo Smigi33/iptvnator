@@ -113,6 +113,80 @@
     white-space: nowrap;
 }
 
+.embedded-mpv-dock-panel__chip--action mat-icon {
+    color: var(--embedded-mpv-text-muted);
+}
+
+.embedded-mpv-dock-panel__divider {
+    flex: 0 0 auto;
+    width: 1px;
+    height: 20px;
+    margin-inline: 4px;
+    background: var(--embedded-mpv-border);
+}
+
+.embedded-mpv-dock-panel__stepper {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: 2px;
+    height: 34px;
+    padding-inline: 14px 3px;
+    border: 1px solid var(--embedded-mpv-border);
+    border-radius: 999px;
+}
+
+.embedded-mpv-dock-panel__stepper-title {
+    margin-inline-end: 6px;
+    color: var(--embedded-mpv-text-muted);
+    font-size: var(--app-text-sm);
+    white-space: nowrap;
+}
+
+.embedded-mpv-dock-panel__step {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    min-width: 28px;
+    height: 28px;
+    padding: 0;
+    color: var(--embedded-mpv-text);
+    background: transparent;
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--app-text-sm);
+}
+
+.embedded-mpv-dock-panel__step mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+}
+
+.embedded-mpv-dock-panel__step--value {
+    min-width: 58px;
+    padding-inline: 8px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.embedded-mpv-dock-panel__step--active {
+    color: var(--embedded-mpv-accent);
+    font-weight: 600;
+}
+
+.embedded-mpv-dock-panel__step:hover,
+.embedded-mpv-dock-panel__step:focus-visible {
+    background: color-mix(in srgb, var(--embedded-mpv-accent) 14%, transparent);
+}
+
+.embedded-mpv-dock-panel__step:focus-visible {
+    @include focus-ring.focus-ring-declarations($offset: 1px);
+}
+
 .embedded-mpv-dock-panel__fade {
     position: absolute;
     top: 0;
@@ -162,7 +236,12 @@
 }
 
 @include bp.width-below(compact) {
-    .embedded-mpv-dock-panel__title {
+    .embedded-mpv-dock-panel__title,
+    .embedded-mpv-dock-panel__stepper-title {
         display: none;
+    }
+
+    .embedded-mpv-dock-panel__stepper {
+        padding-inline-start: 3px;
     }
 }

@@ -280,6 +280,12 @@ export class EmbeddedMpvPlayerComponent implements OnDestroy {
     readonly hasSubtitleTracks = computed(
         () => this.subtitleTracks().length > 0
     );
+    /** Loading a file is what creates the first track, so it opens the menu. */
+    readonly showSubtitleMenu = computed(
+        () =>
+            (this.capabilities().subtitles && this.hasSubtitleTracks()) ||
+            this.capabilities().externalSubtitles === true
+    );
     readonly selectedSubtitleTrackId = computed(
         () => this.session()?.selectedSubtitleTrackId ?? null
     );
@@ -430,6 +436,17 @@ export class EmbeddedMpvPlayerComponent implements OnDestroy {
                 void this.selectSubtitleTrack(trackId),
             selectSpeed: (speed) => void this.selectSpeed(speed),
             selectAspect: (aspect) => void this.selectAspect(aspect),
+            canLoadSubtitleFile: computed(
+                () => this.capabilities().externalSubtitles === true
+            ),
+            canAdjustSubtitleDelay: computed(
+                () => this.capabilities().subtitleDelay === true
+            ),
+            subtitleDelaySeconds: this.sharedControls.subtitleDelaySeconds,
+            loadSubtitleFile: () =>
+                this.sharedControls.commands.addExternalSubtitleFile(),
+            setSubtitleDelay: (seconds) =>
+                this.sharedControls.commands.setSubtitleDelay(seconds),
             closePanels: () => this.legacyInteractions.closePopovers(),
             playerRoot: () => this.playerRoot()?.nativeElement ?? null,
             revealControls: () => this.legacyInteractions.revealControls(),

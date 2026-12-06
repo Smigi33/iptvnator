@@ -39,6 +39,9 @@ export class EmbeddedMpvDockPanelComponent implements OnDestroy {
 
     readonly chipSelected = output<string>();
     readonly closed = output<void>();
+    readonly subtitleFileRequested = output<void>();
+    readonly subtitleDelayStepped = output<1 | -1>();
+    readonly subtitleDelayReset = output<void>();
 
     readonly canScrollStart = signal(false);
     readonly canScrollEnd = signal(false);

@@ -132,6 +132,11 @@
                     [backLabel]="dockPanelBackLabel()"
                     (chipSelected)="dockPanels.select($event)"
                     (closed)="dockPanels.close()"
+                    (subtitleFileRequested)="dockPanels.loadSubtitleFile()"
+                    (subtitleDelayStepped)="
+                        dockPanels.stepSubtitleDelay($event)
+                    "
+                    (subtitleDelayReset)="dockPanels.resetSubtitleDelay()"
                 />
             } @else {
                 <div class="embedded-mpv-player__transport">
@@ -406,7 +411,7 @@
                         </button>
                     }
 
-                    @if (capabilities().subtitles && hasSubtitleTracks()) {
+                    @if (showSubtitleMenu()) {
                         <button
                             mat-icon-button
                             type="button"
